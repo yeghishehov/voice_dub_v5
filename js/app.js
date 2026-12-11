@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import { AudioExtractor } from './audioExtractor.js';
 import { Transcriber } from './transcription.js';
 import { Translator } from './translation.js';
-import { TTSManager, EdgeTTS } from './tts.js';
+import { TTSManager, GeminiTTS } from './tts.js';
 import { VideoAssembler } from './videoAssembler.js';
 import { ZipBuilder } from './zipBuilder.js';
 import { I18N } from './i18n.js';
@@ -840,16 +840,23 @@ class VoiceDubApp {
             return;
         }
 
+        if (!this.checkApiKey()) return;
+
         const btn = document.getElementById('btnStartTTS');
         btn.disabled = true;
 
         try {
             const voice = document.getElementById('voiceSelect').value;
+            const targetLang = document.getElementById('targetLangSelectStep4')?.value
+                || document.getElementById('targetLangSelect')?.value
+                || '';
             this.state.phrases = await TTSManager.synthesizePhrases(
                 this.state.phrases,
                 voice,
+                this.state.apiKey,
                 (msg) => this.log(4, msg, 'info'),
-                this.state.uiLang
+                this.state.uiLang,
+                targetLang
             );
 
             this.renderPhrasesTable();
@@ -1043,8 +1050,10 @@ class VoiceDubApp {
         const voices = CONFIG.VOICES[targetLang] || CONFIG.VOICES["Русский"];
         const defaultVoice = document.getElementById('voiceSelect')?.value || Object.values(voices)[0];
 
+        const validVoiceIds = new Set(Object.values(voices));
+
         this.state.phrases.forEach((phrase, idx) => {
-            if (!phrase.voice) {
+            if (!phrase.voice || !validVoiceIds.has(phrase.voice)) {
                 phrase.voice = defaultVoice;
             }
             if (!phrase.rate) {
@@ -1237,7 +1246,7 @@ class VoiceDubApp {
                     a.href = phrase.audioUrl;
                     const rowNum = phrase.id !== undefined ? (phrase.id + 1) : (this.state.phrases.indexOf(phrase) + 1);
                     const timeClean = (phrase.start || '00-00').replace(':', '-');
-                    a.download = `phrase_${rowNum}_${timeClean}.mp3`;
+                    a.download = `phrase_${rowNum}_${timeClean}.wav`;
                     document.body.appendChild(a);
                     a.click();
                     document.body.removeChild(a);
@@ -1260,6 +1269,7 @@ class VoiceDubApp {
     }
 
     async synthesizeSinglePhrase(phrase) {
+        if (!this.checkApiKey()) return;
         const dict = I18N[this.state.uiLang] || I18N.en;
         const text = (phrase.targetText || phrase.sourceText || '').trim();
         if (!text) {
@@ -1267,17 +1277,23 @@ class VoiceDubApp {
             return;
         }
 
-        const voice = phrase.voice || document.getElementById('voiceSelect')?.value || "ru-RU-DmitryNeural";
+        const voice = phrase.voice || document.getElementById('voiceSelect')?.value || "Puck";
         const rate = phrase.rate || '+0%';
         const pitch = phrase.pitch || '+0Hz';
-        this.log(4, `${dict.logSynthesizingPhrase}${phrase.id + 1}: "${text.substring(0, 30)}..." (${voice}, ${rate}, ${pitch})`, 'info');
+        const targetLang = document.getElementById('targetLangSelectStep4')?.value
+            || document.getElementById('targetLangSelect')?.value
+            || '';
+        this.log(4, `${dict.logSynthesizingPhrase}${phrase.id + 1}: "${text.substring(0, 30)}..." (${voice}, ${rate})`, 'info');
 
         try {
-            const mp3Blob = await EdgeTTS.synthesize(text, voice, rate, pitch);
-            const audioUrl = URL.createObjectURL(mp3Blob);
+            const wavBlob = await GeminiTTS.synthesize(text, voice, rate, pitch, this.state.apiKey, {
+                targetLang,
+                style: phrase.style
+            });
+            const audioUrl = URL.createObjectURL(wavBlob);
             const durationSec = await TTSManager.getAudioDuration(audioUrl);
 
-            phrase.audioBlob = mp3Blob;
+            phrase.audioBlob = wavBlob;
             phrase.audioUrl = audioUrl;
             phrase.audioDuration = durationSec;
 
@@ -1615,7 +1631,7 @@ class VoiceDubApp {
                 const arrayBuf = await phrase.audioBlob.arrayBuffer();
                 const timeClean = (phrase.start || '00-00').replace(':', '-');
                 const rowNum = phrase.id !== undefined ? (phrase.id + 1) : (this.state.phrases.indexOf(phrase) + 1);
-                const fileName = `phrase_${rowNum}_${timeClean}.mp3`;
+                const fileName = `phrase_${rowNum}_${timeClean}.wav`;
                 filesToZip.push({
                     name: fileName,
                     data: new Uint8Array(arrayBuf)

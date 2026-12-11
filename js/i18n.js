@@ -40,11 +40,11 @@ export const I18N = {
         backToScriptBtn: "⬅️ Back to Script",
 
         // Voiceover (TTS)
-        stage2Header: "Speech Synthesis (Edge TTS)",
-        stage2Desc: "Speech synthesis is powered directly by Microsoft Edge TTS neural voices. Preview each phrase in the table.",
+        stage2Header: "Speech Synthesis (Gemini TTS)",
+        stage2Desc: "Speech synthesis is powered directly by Google Gemini TTS neural voices. Preview each phrase in the table.",
         ttsLangLabel: "Voiceover Language:",
         defaultVoiceLabel: "Default Speaker Voice:",
-        startTTSBtn: "🎙️ Synthesize All Phrases (Edge TTS)",
+        startTTSBtn: "🎙️ Synthesize All Phrases (Gemini TTS)",
         autoRateBtn: "⚡ Auto-fit Speed",
         nextExportBtn: "Next: Export ➡️",
 
@@ -94,7 +94,7 @@ export const I18N = {
         thAudio: "Audio",
         thActions: "Row",
         playTooltip: "Play",
-        downloadSingleAudioTooltip: "Download phrase audio (.mp3)",
+        downloadSingleAudioTooltip: "Download phrase audio (.wav)",
         reTtsTooltip: "Generate / Regenerate phrase",
         logAutoRateCalculated: "⚡ Speech speed calculated for phrases based on timecodes. Adjusted:",
 
@@ -212,11 +212,11 @@ export const I18N = {
         backToScriptBtn: "⬅️ Назад к тексту",
 
         // Voiceover (TTS)
-        stage2Header: "Синтез речи (Edge TTS)",
-        stage2Desc: "Синтез речи выполняется нейросетевыми голосами Microsoft Edge TTS. Прослушивайте каждую фразу в таблице.",
+        stage2Header: "Синтез речи (Gemini TTS)",
+        stage2Desc: "Синтез речи выполняется нейросетевыми голосами Google Gemini TTS. Прослушивайте каждую фразу в таблице.",
         ttsLangLabel: "Язык озвучки:",
         defaultVoiceLabel: "Голос диктора по умолчанию:",
-        startTTSBtn: "🎙️ Озвучить все фразы (Edge TTS)",
+        startTTSBtn: "🎙️ Озвучить все фразы (Gemini TTS)",
         autoRateBtn: "⚡ Автоподбор скорости",
         nextExportBtn: "Далее: Экспорт ➡️",
 
@@ -266,7 +266,7 @@ export const I18N = {
         thAudio: "Аудио",
         thActions: "Строка",
         playTooltip: "Прослушать",
-        downloadSingleAudioTooltip: "Скачать аудио фразы (.mp3)",
+        downloadSingleAudioTooltip: "Скачать аудио фразы (.wav)",
         reTtsTooltip: "Сгенерировать / Перегенерировать фразу",
         logAutoRateCalculated: "⚡ Рассчитана скорость чтения по таймкодам. Скорректировано фраз:",
 

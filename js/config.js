@@ -3,40 +3,32 @@
 export const CONFIG = {
     DEFAULT_API_KEY: "",
     MODEL_ID: "gemini-3.1-flash-lite", // Matching VOICE_DUB_V4
+    TTS_MODEL_ID: "gemini-3.8-flash-tts",
 
-    // Voice mappings (Edge TTS neural voices)
-    VOICES: {
-        "Русский": {
-            "Мужской (Dmitry)": "ru-RU-DmitryNeural",
-            "Женский (Svetlana)": "ru-RU-SvetlanaNeural",
-            "Мужской Multilingual (Andrew)": "en-US-AndrewMultilingualNeural",
-            "Мужской Multilingual (Brian)": "en-US-BrianMultilingualNeural",
-            "Женский Multilingual (Emma)": "en-US-EmmaMultilingualNeural",
-            "Женский Multilingual (Ava)": "en-US-AvaMultilingualNeural",
-        },
-        "Английский": {
-            "Женский (Aria)": "en-US-AriaNeural",
-            "Женский (Jenny)": "en-US-JennyNeural",
-            "Мужской (Guy)": "en-US-GuyNeural",
-            "Мужской (Andrew Multilingual)": "en-US-AndrewMultilingualNeural",
-            "Мужской (Brian Multilingual)": "en-US-BrianMultilingualNeural",
-            "Мужской (Christopher)": "en-US-ChristopherNeural",
-            "Женский (Emma Multilingual)": "en-US-EmmaMultilingualNeural",
-        },
-        "Персидский": {
-            "Мужской (Farid)": "fa-IR-FaridNeural",
-            "Женский (Dilara)": "fa-IR-DilaraNeural",
-        },
-        "Испанский": {
-            "Мужской (Alvaro)": "es-ES-AlvaroNeural",
-            "Женский (Elvira)": "es-ES-ElviraNeural",
-            "Женский (Ximena)": "es-ES-XimenaNeural",
-        },
-        "Египетский": {
-            "Мужской (Shakir)": "ar-EG-ShakirNeural",
-            "Женский (Salma)": "ar-EG-SalmaNeural",
-        },
-    },
+    // Voice mappings (Gemini TTS multilingual prebuilt voices)
+    VOICES: (() => {
+        const geminiVoices = {
+            "Мужской (Puck — энергичный)": "Puck",
+            "Мужской (Charon — информативный)": "Charon",
+            "Мужской (Fenrir — выразительный)": "Fenrir",
+            "Мужской (Orus — уверенный)": "Orus",
+            "Мужской (Alnilam — твёрдый)": "Alnilam",
+            "Мужской (Schedar — ровный)": "Schedar",
+            "Женский (Kore — уверенный)": "Kore",
+            "Женский (Aoede — лёгкий)": "Aoede",
+            "Женский (Leda — мягкий)": "Leda",
+            "Женский (Zephyr — яркий)": "Zephyr",
+            "Женский (Callirrhoe — спокойный)": "Callirrhoe",
+            "Женский (Autonoe — тёплый)": "Autonoe"
+        };
+        return {
+            "Русский": { ...geminiVoices },
+            "Английский": { ...geminiVoices },
+            "Персидский": { ...geminiVoices },
+            "Испанский": { ...geminiVoices },
+            "Египетский": { ...geminiVoices }
+        };
+    })(),
 
     LANG_CODES: {
         "Русский": "ru",

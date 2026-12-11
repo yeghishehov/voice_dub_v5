@@ -1,241 +1,386 @@
-// js/tts.js - Client-Side Microsoft Edge TTS (Strict Edge TTS Engine Only)
+// js/tts.js - Client-Side Google Gemini TTS Engine
+import { CONFIG } from './config.js';
 
-export class EdgeTTS {
+export class GeminiTTS {
     /**
-     * Synthesize text to MP3 Blob using Microsoft Edge TTS.
-     * @param {string} text 
-     * @param {string} voice 
+     * Synthesize text to WAV Blob using Google Gemini TTS API (v1beta).
+     * @param {string} text
+     * @param {string} voice Prebuilt Gemini voice name (e.g. "Puck", "Kore")
      * @param {string} rate e.g. "+0%", "+10%", "-10%"
+     * @param {string} pitch e.g. "+0Hz", "-10Hz", "+10Hz"
+     * @param {string} apiKey Gemini API key
+     * @param {{targetLang?: string, style?: string}} options
      * @returns {Promise<Blob>}
      */
-    static async synthesize(text, voice = "ru-RU-DmitryNeural", rate = "+0%", pitch = "+0Hz") {
-        const endpoints = ['/api/tts'];
-        const isSecure = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
-        if (!isSecure) {
-            const defaultPorts = ['8080', '8081', '8082', '8083'];
-            for (const port of defaultPorts) {
-                const h1 = `http://localhost:${port}/api/tts`;
-                const h2 = `http://127.0.0.1:${port}/api/tts`;
-                if (!endpoints.includes(h1)) endpoints.push(h1);
-                if (!endpoints.includes(h2)) endpoints.push(h2);
-            }
+    static async synthesize(text, voice = "Puck", rate = "+0%", pitch = "+0Hz", apiKey = CONFIG.DEFAULT_API_KEY, options = {}) {
+        const cleanText = (text || "").trim();
+        if (!cleanText) {
+            throw new Error("Text parameter is empty");
+        }
+        const key = (apiKey || "").trim();
+        if (!key) {
+            throw new Error("Gemini API key is missing");
         }
 
-        let lastServerError = null;
-        for (const ep of endpoints) {
-            for (let tryIdx = 0; tryIdx < 2; tryIdx++) {
-                try {
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 16000);
+        // Fall back to a valid Gemini voice if an old Edge TTS voice ID is present
+        const resolvedVoice = (!voice || voice.includes("-") || voice.includes("Neural")) ? "Puck" : voice;
+        const modelId = CONFIG.TTS_MODEL_ID || "gemini-3.8-flash-tts";
+        // Explicit v1beta endpoint required for gemini-3.8-flash-tts
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(key)}`;
 
-                    const res = await fetch(ep, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ text, voice, rate, pitch }),
-                        signal: controller.signal
-                    });
-                    clearTimeout(timeoutId);
+        const stylePrompt = this.buildStylePrompt(options.targetLang, pitch, options.style);
+        const textPart = stylePrompt
+            ? { text: cleanText, speechMetadata: { style: stylePrompt } }
+            : { text: cleanText };
 
-                    if (res.ok) {
-                        const blob = await res.blob();
-                        if (blob && blob.size > 0) return blob;
-                    } else {
-                        const errData = await res.json().catch(() => null);
-                        if (errData && errData.error) {
-                            lastServerError = errData.error;
-                            console.warn(`[EdgeTTS] Endpoint ${ep} error (attempt ${tryIdx + 1}):`, errData.error);
+        const requestBody = {
+            contents: [
+                {
+                    role: "user",
+                    parts: [textPart]
+                }
+            ],
+            generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                    voiceConfig: {
+                        prebuiltVoiceConfig: {
+                            voiceName: resolvedVoice
                         }
                     }
-                } catch (err) {
-                    // Candidate endpoint unreachable or aborted
-                }
-                if (tryIdx === 0) {
-                    await new Promise(r => setTimeout(r, 700));
                 }
             }
-        }
+        };
 
-        // Priority 2: Direct Client-Side Browser WebSocket with dynamic Sec-MS-GEC
-        const secMsGec = await this.generateSecMsGec();
-        const TRUSTED_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-        const requestId = this.generateGuid();
-
-        let wsUrl = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${TRUSTED_TOKEN}&ConnectionId=${requestId}`;
-        if (secMsGec) {
-            wsUrl += `&Sec-MS-GEC=${secMsGec}&Sec-MS-GEC-Version=1-130.0.2849.68`;
-        }
-
-        return new Promise((resolve, reject) => {
-            let ws;
+        let lastError = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
             try {
-                ws = new WebSocket(wsUrl);
-            } catch (err) {
-                return reject(new Error(lastServerError 
-                    ? `Edge TTS Error: ${lastServerError}` 
-                    : `Edge TTS Connection failed: ${err.message}`));
-            }
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-            ws.binaryType = "arraybuffer";
-            const audioChunks = [];
-
-            const timeoutId = setTimeout(() => {
-                try { ws.close(); } catch (e) { }
-                reject(new Error(lastServerError
-                    ? `Edge TTS Timeout (Сервер: ${lastServerError})`
-                    : "Microsoft Edge TTS WebSocket timeout (нет ответа от Microsoft)"));
-            }, 12000);
-
-            ws.onopen = () => {
-                const dateStr = new Date().toString();
-
-                // 1. Send speech config
-                const speechConfig =
-                    `X-Timestamp:${dateStr}\r\n` +
-                    `Content-Type:application/json; charset=utf-8\r\n` +
-                    `Path:speech.config\r\n\r\n` +
-                    JSON.stringify({
-                        context: {
-                            synthesis: {
-                                audio: {
-                                    metadataoptions: {
-                                        sentenceBoundaryEnabled: "false",
-                                        wordBoundaryEnabled: "false"
-                                    },
-                                    outputFormat: "audio-24khz-48kbitrate-mono-mp3"
-                                }
-                            }
-                        }
-                    });
-                ws.send(speechConfig);
-
-                // 2. Send SSML request using valid prosody tag
-                const escapedText = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                const langLocale = (voice && voice.includes('-')) ? voice.split('-').slice(0, 2).join('-') : 'en-US';
-                const ssml =
-                    `X-RequestId:${requestId}\r\n` +
-                    `X-Timestamp:${dateStr}\r\n` +
-                    `Content-Type:application/ssml+xml\r\n` +
-                    `Path:ssml\r\n\r\n` +
-                    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${langLocale}'>` +
-                    `<voice name='${voice}'><prosody rate='${rate}' pitch='${pitch}'>${escapedText}</prosody></voice>` +
-                    `</speak>`;
-                ws.send(ssml);
-            };
-
-            ws.onmessage = (event) => {
-                if (typeof event.data === "string") {
-                    if (event.data.includes("Path:turn.end")) {
-                        clearTimeout(timeoutId);
-                        ws.close();
-                        if (audioChunks.length === 0) {
-                            reject(new Error("Empty audio received from Edge TTS"));
-                        } else {
-                            const blob = new Blob(audioChunks, { type: "audio/mp3" });
-                            resolve(blob);
-                        }
-                    }
-                } else if (event.data instanceof ArrayBuffer) {
-                    const data = new DataView(event.data);
-                    const headerLength = data.getUint16(0);
-                    const audioData = event.data.slice(2 + headerLength);
-                    if (audioData.byteLength > 0) {
-                        audioChunks.push(audioData);
-                    }
-                }
-            };
-
-            ws.onerror = () => {
+                const response = await fetch(url, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(requestBody),
+                    signal: controller.signal
+                });
                 clearTimeout(timeoutId);
-                const detail = lastServerError 
-                    ? `Сервер сообщил: "${lastServerError}". Попробуйте обновить: pip install -U edge-tts`
-                    : "Прямое подключение к Microsoft заблокировано. Убедитесь, что запущен 'python server.py' на http://localhost:8080";
-                reject(new Error(`Microsoft Edge TTS WebSocket network error (${detail})`));
-            };
-        });
-    }
 
-    static async generateSecMsGec() {
-        try {
-            const WIN_EPOCH = 11644473600n;
-            const nowUnixSec = BigInt(Math.floor(Date.now() / 1000));
-            let ticks = nowUnixSec + WIN_EPOCH;
-            ticks -= (ticks % 300n);
-            const TRUSTED_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-            const strToHash = `${ticks}${TRUSTED_TOKEN}`;
-            const enc = new TextEncoder();
-            const hashBuf = await crypto.subtle.digest("SHA-256", enc.encode(strToHash));
-            const hashArr = Array.from(new Uint8Array(hashBuf));
-            return hashArr.map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
-        } catch (e) {
-            return null;
+                if (!response.ok) {
+                    const errJson = await response.json().catch(() => null);
+                    const errMsg = errJson?.error?.message || `HTTP ${response.status} ${response.statusText}`;
+                    // Retry on rate limit or transient server errors
+                    if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+                        lastError = new Error(errMsg);
+                        await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+                        continue;
+                    }
+                    throw new Error(`Gemini TTS API Error: ${errMsg}`);
+                }
+
+                const data = await response.json();
+                const parts = data?.candidates?.[0]?.content?.parts || [];
+                const audioPart = parts.find(p => p.inlineData && p.inlineData.data);
+
+                if (!audioPart) {
+                    const finishReason = data?.candidates?.[0]?.finishReason;
+                    throw new Error(finishReason
+                        ? `No audio returned by Gemini TTS (finishReason: ${finishReason})`
+                        : "Empty audio response from Gemini TTS");
+                }
+
+                const mimeType = audioPart.inlineData.mimeType || "audio/L16;codec=pcm;rate=24000";
+                const rawBytes = this.base64ToUint8Array(audioPart.inlineData.data);
+                if (rawBytes.length === 0) {
+                    throw new Error("Decoded audio from Gemini TTS is empty");
+                }
+
+                // If the API returned a compressed container (MP3/OGG/etc.), return it directly
+                if (/audio\/(mpeg|mp3|ogg|webm|aac|flac)/i.test(mimeType) && !this.isRiffWave(rawBytes)) {
+                    return new Blob([rawBytes], { type: mimeType.split(';')[0] });
+                }
+
+                let sampleRate = this.parseSampleRate(mimeType, 24000);
+                let pcmSamples;
+
+                // If the API returned a WAV container, extract strictly the 'data' chunk PCM
+                if (this.isRiffWave(rawBytes)) {
+                    const parsed = this.extractWavPcm(rawBytes);
+                    sampleRate = parsed.sampleRate || sampleRate;
+                    pcmSamples = parsed.pcmSamples;
+                } else {
+                    pcmSamples = new Int16Array(rawBytes.buffer, rawBytes.byteOffset, Math.floor(rawBytes.byteLength / 2));
+                }
+
+                if (pcmSamples.length === 0) {
+                    throw new Error("Decoded PCM audio from Gemini TTS is empty");
+                }
+
+                // Trim trailing hiss/noise and apply smooth fade-in / fade-out
+                pcmSamples = this.cleanPcmEdges(pcmSamples, sampleRate);
+
+                // Apply optional speed adjustment if rate != "+0%"
+                const speedFactor = this.parseRateFactor(rate);
+                if (Math.abs(speedFactor - 1.0) > 0.01) {
+                    pcmSamples = this.resamplePcm(pcmSamples, speedFactor);
+                }
+
+                return this.pcmToWavBlob(pcmSamples, sampleRate);
+            } catch (err) {
+                lastError = err;
+                if (attempt < 2 && (err.name === "AbortError" || /network|fetch/i.test(err.message))) {
+                    await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
+                    continue;
+                }
+                throw err;
+            }
         }
+
+        throw lastError || new Error("Gemini TTS synthesis failed");
     }
 
-    static generateGuid() {
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-            const r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
-            return v.toString(16);
-        });
+    static buildStylePrompt(targetLang, pitch, customStyle) {
+        const hints = [];
+        if (targetLang) {
+            const langDesc = CONFIG.LANG_NAMES?.[targetLang] || targetLang;
+            hints.push(`Speak naturally in ${langDesc}`);
+        }
+        const pitchMap = {
+            "-20Hz": "deep bass vocal tone",
+            "-10Hz": "low-pitched vocal tone",
+            "+10Hz": "bright higher-pitched vocal tone",
+            "+20Hz": "high expressive vocal tone"
+        };
+        if (pitch && pitchMap[pitch]) {
+            hints.push(pitchMap[pitch]);
+        }
+        if (customStyle && customStyle.trim()) {
+            hints.push(customStyle.trim());
+        }
+        return hints.join(", ");
+    }
+
+    static parseSampleRate(mimeType, fallback = 24000) {
+        const match = String(mimeType).match(/rate=(\d+)/i);
+        return match ? parseInt(match[1], 10) : fallback;
+    }
+
+    static parseRateFactor(rateStr) {
+        if (!rateStr || rateStr === "+0%" || rateStr === "0%") return 1.0;
+        const match = String(rateStr).match(/([+-]?\d+)%/);
+        if (!match) return 1.0;
+        const pct = parseInt(match[1], 10);
+        return Math.max(0.5, Math.min(2.0, 1.0 + pct / 100));
+    }
+
+    static base64ToUint8Array(base64) {
+        const binaryStr = atob(base64);
+        const len = binaryStr.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+            bytes[i] = binaryStr.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    static isRiffWave(bytes) {
+        return bytes.length >= 12 &&
+            bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && // RIFF
+            bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45; // WAVE
+    }
+
+    static extractWavPcm(bytes) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let offset = 12;
+        let sampleRate = 24000;
+        let dataOffset = 44;
+        let dataSize = bytes.byteLength - 44;
+
+        while (offset + 8 <= bytes.byteLength) {
+            const id = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+            const size = view.getUint32(offset + 4, true);
+            if (id === 'fmt ' && offset + 16 <= bytes.byteLength) {
+                sampleRate = view.getUint32(offset + 12, true);
+            } else if (id === 'data') {
+                dataOffset = offset + 8;
+                dataSize = Math.min(size, bytes.byteLength - dataOffset);
+                break;
+            }
+            offset += 8 + size + (size % 2);
+        }
+
+        const sampleCount = Math.max(0, Math.floor(dataSize / 2));
+        const pcmSamples = new Int16Array(sampleCount);
+        for (let i = 0; i < sampleCount; i++) {
+            pcmSamples[i] = view.getInt16(dataOffset + i * 2, true);
+        }
+        return { sampleRate, pcmSamples };
+    }
+
+    /**
+     * Trims trailing low-energy noise/hiss and applies smooth fade-in/fade-out.
+     */
+    static cleanPcmEdges(samples, sampleRate = 24000) {
+        const frameSize = Math.max(1, Math.floor(sampleRate * 0.01)); // 10ms frames
+        const totalFrames = Math.floor(samples.length / frameSize);
+        let lastSpeechFrame = totalFrames - 1;
+
+        // Scan backwards to strip trailing silence or low-amplitude static/hiss
+        while (lastSpeechFrame > 0) {
+            const start = lastSpeechFrame * frameSize;
+            const end = Math.min(samples.length, start + frameSize);
+            let sumSq = 0;
+            let peak = 0;
+            for (let i = start; i < end; i++) {
+                const abs = Math.abs(samples[i]);
+                if (abs > peak) peak = abs;
+                sumSq += abs * abs;
+            }
+            const rms = Math.sqrt(sumSq / (end - start));
+            if (rms >= 320 || peak >= 1100) {
+                break;
+            }
+            lastSpeechFrame--;
+        }
+
+        // Keep up to 80ms of natural decay after the last speech frame
+        const tailSamples = Math.floor(sampleRate * 0.08);
+        const trimmedLength = Math.min(samples.length, (lastSpeechFrame + 1) * frameSize + tailSamples);
+        const out = samples.slice(0, Math.max(frameSize, trimmedLength));
+
+        // 5ms fade-in
+        const fadeInLen = Math.min(out.length, Math.floor(sampleRate * 0.005));
+        for (let i = 0; i < fadeInLen; i++) {
+            out[i] = Math.round(out[i] * (i / fadeInLen));
+        }
+
+        // 30ms cosine fade-out at the end
+        const fadeOutLen = Math.min(out.length, Math.floor(sampleRate * 0.03));
+        const fadeStart = out.length - fadeOutLen;
+        for (let i = 0; i < fadeOutLen; i++) {
+            const gain = 0.5 * (1 + Math.cos((Math.PI * i) / fadeOutLen));
+            out[fadeStart + i] = Math.round(out[fadeStart + i] * gain);
+        }
+
+        return out;
+    }
+
+    static resamplePcm(samples, speedFactor) {
+        const newLength = Math.max(1, Math.floor(samples.length / speedFactor));
+        const out = new Int16Array(newLength);
+        for (let i = 0; i < newLength; i++) {
+            const srcPos = i * speedFactor;
+            const idx = Math.floor(srcPos);
+            const frac = srcPos - idx;
+            const s0 = samples[idx] ?? 0;
+            const s1 = samples[Math.min(idx + 1, samples.length - 1)] ?? s0;
+            out[i] = Math.round(s0 + (s1 - s0) * frac);
+        }
+        return out;
+    }
+
+    static pcmToWavBlob(pcmSamples, sampleRate = 24000) {
+        const numChannels = 1;
+        const bitsPerSample = 16;
+        const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+        const blockAlign = numChannels * (bitsPerSample / 8);
+        const dataSize = pcmSamples.length * 2;
+
+        const buffer = new ArrayBuffer(44 + dataSize);
+        const view = new DataView(buffer);
+
+        const writeStr = (offset, str) => {
+            for (let i = 0; i < str.length; i++) {
+                view.setUint8(offset + i, str.charCodeAt(i));
+            }
+        };
+
+        writeStr(0, "RIFF");
+        view.setUint32(4, 36 + dataSize, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        view.setUint32(16, 16, true); // PCM chunk size
+        view.setUint16(20, 1, true);  // AudioFormat = 1 (PCM)
+        view.setUint16(22, numChannels, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, byteRate, true);
+        view.setUint16(32, blockAlign, true);
+        view.setUint16(34, bitsPerSample, true);
+        writeStr(36, "data");
+        view.setUint32(40, dataSize, true);
+
+        const wavBytes = new Uint8Array(buffer);
+        wavBytes.set(new Uint8Array(pcmSamples.buffer, pcmSamples.byteOffset, dataSize), 44);
+
+        return new Blob([buffer], { type: "audio/wav" });
     }
 }
 
 export class TTSManager {
     /**
-     * Synthesize audio for all translated phrases strictly using Edge TTS.
-     * @param {Array<Object>} phrases 
-     * @param {string} voice 
-     * @param {function(string):void} progressCb 
+     * Synthesize audio for all translated phrases using Gemini TTS.
+     * @param {Array<Object>} phrases
+     * @param {string} voice
+     * @param {string} apiKey
+     * @param {function(string):void} progressCb
      * @param {string} uiLang
+     * @param {string} targetLang
      * @returns {Promise<Array<Object>>}
      */
-    static async synthesizePhrases(phrases, voice = "ru-RU-DmitryNeural", progressCb = console.log, uiLang = 'en') {
+    static async synthesizePhrases(phrases, voice = "Puck", apiKey = CONFIG.DEFAULT_API_KEY, progressCb = console.log, uiLang = 'en', targetLang = "") {
         const validPhrases = phrases.filter(p => p.targetText && p.targetText.trim().length > 0);
         const total = validPhrases.length;
         const isRu = uiLang === 'ru';
 
-        progressCb(isRu 
-            ? `🎙️ Озвучивание ${total} фраз через Microsoft Edge TTS (${voice})...`
-            : `🎙️ Voicing ${total} phrases via Microsoft Edge TTS (${voice})...`);
+        progressCb(isRu
+            ? `🎙️ Озвучивание ${total} фраз через Google Gemini TTS (${voice})...`
+            : `🎙️ Voicing ${total} phrases via Google Gemini TTS (${voice})...`);
 
         let count = 0;
         for (let i = 0; i < validPhrases.length; i++) {
             const phrase = validPhrases[i];
             const text = phrase.targetText.trim();
-            const voiceToUse = phrase.voice || voice;
+            const voiceToUse = (!phrase.voice || phrase.voice.includes("-") || phrase.voice.includes("Neural"))
+                ? voice
+                : phrase.voice;
             const rateToUse = phrase.rate || '+0%';
             const pitchToUse = phrase.pitch || '+0Hz';
 
-            progressCb(`🎙️ [${i + 1}/${total}] Edge TTS: "${text.substring(0, 40)}..." (${voiceToUse}, ${rateToUse}, ${pitchToUse})`);
+            progressCb(`🎙️ [${i + 1}/${total}] Gemini TTS: "${text.substring(0, 40)}..." (${voiceToUse}, ${rateToUse})`);
 
             try {
-                const mp3Blob = await EdgeTTS.synthesize(text, voiceToUse, rateToUse, pitchToUse);
-                const audioUrl = URL.createObjectURL(mp3Blob);
-
+                const wavBlob = await GeminiTTS.synthesize(text, voiceToUse, rateToUse, pitchToUse, apiKey, {
+                    targetLang,
+                    style: phrase.style
+                });
+                const audioUrl = URL.createObjectURL(wavBlob);
                 const durationSec = await this.getAudioDuration(audioUrl);
 
-                phrase.audioBlob = mp3Blob;
+                phrase.audioBlob = wavBlob;
                 phrase.audioUrl = audioUrl;
                 phrase.audioDuration = durationSec;
 
                 count++;
             } catch (err) {
-                progressCb(isRu 
-                    ? `❌ Ошибка Edge TTS для фразы #${phrase.id}: ${err.message}`
-                    : `❌ Edge TTS error for phrase #${phrase.id}: ${err.message}`);
+                progressCb(isRu
+                    ? `❌ Ошибка Gemini TTS для фразы #${phrase.id + 1}: ${err.message}`
+                    : `❌ Gemini TTS error for phrase #${phrase.id + 1}: ${err.message}`);
             }
 
-            await new Promise(r => setTimeout(r, 800));
+            if (i < validPhrases.length - 1) {
+                await new Promise(r => setTimeout(r, 400));
+            }
         }
 
         if (count === 0) {
-            throw new Error(isRu 
-                ? "Не удалось озвучить ни одну фразу через Edge TTS. Убедитесь, что доступен интернет или запущен локальный сервер."
-                : "Failed to synthesize phrases via Edge TTS. Please check your internet connection or local server.");
+            throw new Error(isRu
+                ? "Не удалось озвучить ни одну фразу через Gemini TTS. Проверьте API ключ и подключение к интернету."
+                : "Failed to synthesize phrases via Gemini TTS. Please check your API key and internet connection.");
         }
 
-        progressCb(isRu 
-            ? `✅ Успешно озвучено фраз через Edge TTS: ${count}/${total}`
-            : `✅ Successfully voiced phrases via Edge TTS: ${count}/${total}`);
+        progressCb(isRu
+            ? `✅ Успешно озвучено фраз через Gemini TTS: ${count}/${total}`
+            : `✅ Successfully voiced phrases via Gemini TTS: ${count}/${total}`);
         return phrases;
     }
 
